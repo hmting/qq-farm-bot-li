@@ -19,7 +19,7 @@ const emit = defineEmits(['close', 'saved'])
 
 const loading = ref(false)
 const errorMessage = ref('')
-const activeLoginTab = ref<'code' | 'wx_qr' | 'qq_qr'>('code')
+const activeLoginTab = ref<'code' | 'wx_qr' | 'qq_qr' | 'capture'>('code')
 const loginSettingsLoaded = ref(false)
 const loginSettings = ref({
   wechatQrLogin: true,
@@ -54,6 +54,58 @@ let qqPollInFlight: Promise<void> | undefined
 let qqPollKey = ''
 let qqPendingCode = ''
 let qrNameSubmitTimer: ReturnType<typeof setTimeout> | undefined
+
+// 抓包登录（MITM 代理抓 Code）
+interface CaptureFlowState {
+  id: string
+  platform: 'qq' | 'wx'
+  codeCaptured: boolean
+  accountGid: string
+  friendCount: number
+  captureStatus: string
+  proxy: {
+    running: boolean
+    status: string
+    error: string
+  }
+  publicInfo: {
+    host: string
+    addresses: { address: string, kind: string }[]
+    mitmPort: number
+    remainingSec: number
+    certificateUrl: string
+  }
+}
+const captureEnabled = ref(true)
+const captureLoading = ref(false)
+const captureChecking = ref(false)
+const captureCompleting = ref(false)
+const captureError = ref('')
+const captureCopiedField = ref<'host' | 'port' | ''>('')
+const captureAccountName = ref('')
+const capturePlatform = ref<'qq' | 'wx'>('qq')
+const captureFlow = ref<CaptureFlowState | null>(null)
+let capturePollTimer: ReturnType<typeof setTimeout> | undefined
+let captureFlowVersion = 0
+let capturePollInFlight: Promise<void> | undefined
+
+const captureCurrentStep = computed(() => {
+  if (!captureFlow.value)
+    return '开始新的抓取任务'
+  if (!captureFlow.value.codeCaptured)
+    return `设置 Wi-Fi 代理并打开${captureFlow.value.platform === 'qq' ? ' QQ' : '微信'}农场`
+  return '已抓到 Code，点击完成添加'
+})
+
+const captureNextStep = computed(() => {
+  if (!captureFlow.value)
+    return '开始后按本次显示的代理信息设置手机 Wi-Fi'
+  if (!captureFlow.value.codeCaptured)
+    return '重新打开小程序，并保持农场页面打开'
+  if (captureFlow.value.platform === 'qq')
+    return `点击完成${props.editData ? '更新' : '添加'}账号，好友 GID 将在后台同步`
+  return `点击完成${props.editData ? '更新' : '添加'}账号`
+})
 
 const wechatQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.wechatQrLogin)
 const qqQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.qqQrLogin)
@@ -616,9 +668,190 @@ async function startQqLogin() {
   }
 }
 
+function stopCapturePolling() {
+  if (capturePollTimer) {
+    clearTimeout(capturePollTimer)
+    capturePollTimer = undefined
+  }
+}
+
+function isCaptureFlowActive(flowVersion: number) {
+  return flowVersion === captureFlowVersion && !!captureFlow.value && props.show && activeLoginTab.value === 'capture'
+}
+
+async function pollCaptureSession(flowVersion: number) {
+  if (!isCaptureFlowActive(flowVersion) || captureChecking.value || captureCompleting.value)
+    return
+  const flowId = captureFlow.value?.id
+  if (!flowId)
+    return
+  captureChecking.value = true
+  const current = (async () => {
+    try {
+      const { data } = await api.get(`/api/capture/sessions/${flowId}`, { timeout: 20000 })
+      if (!isCaptureFlowActive(flowVersion) || !data?.data)
+        return
+      captureFlow.value = data.data
+      captureError.value = data.data.proxy?.error || ''
+      // 抓到 Code 后停轮询，等用户点“完成添加”
+      if (data.data.codeCaptured) {
+        stopCapturePolling()
+        return
+      }
+      capturePollTimer = setTimeout(() => void pollCaptureSession(flowVersion), 2000)
+    }
+    catch (e: any) {
+      if (!isCaptureFlowActive(flowVersion))
+        return
+      captureError.value = e.response?.data?.error || e.message || '查询抓取状态失败'
+      capturePollTimer = setTimeout(() => void pollCaptureSession(flowVersion), 2000)
+    }
+    finally {
+      captureChecking.value = false
+    }
+  })()
+  capturePollInFlight = current
+  try {
+    await current
+  }
+  finally {
+    if (capturePollInFlight === current)
+      capturePollInFlight = undefined
+  }
+}
+
+async function loadCaptureConfig() {
+  try {
+    const { data } = await api.get('/api/capture/config', { skipErrorToast: true } as any)
+    captureEnabled.value = data?.ok ? data.data?.enabled !== false : true
+  }
+  catch {
+    captureEnabled.value = true
+  }
+}
+
+async function cancelCaptureSession() {
+  stopCapturePolling()
+  const flowId = captureFlow.value?.id
+  captureFlow.value = null
+  if (flowId) {
+    try {
+      await api.delete(`/api/capture/sessions/${flowId}`, { skipErrorToast: true } as any)
+    }
+    catch {}
+  }
+}
+
+function resetCapture() {
+  captureFlowVersion += 1
+  stopCapturePolling()
+  const flowId = captureFlow.value?.id
+  captureFlow.value = null
+  captureError.value = ''
+  captureCopiedField.value = ''
+  captureCompleting.value = false
+  if (flowId) {
+    void api.delete(`/api/capture/sessions/${flowId}`, { skipErrorToast: true } as any).catch(() => undefined)
+  }
+}
+
+async function startCaptureSession() {
+  captureLoading.value = true
+  captureError.value = ''
+  await cancelCaptureSession()
+  const flowVersion = ++captureFlowVersion
+  try {
+    const { data } = await api.post('/api/capture/sessions', {
+      platform: capturePlatform.value,
+      accountId: props.editData?.id || '',
+    }, { timeout: 35000 })
+    if (!data?.ok || !data.data)
+      throw new Error(data?.error || '启动抓取失败')
+    if (flowVersion !== captureFlowVersion)
+      return
+    captureFlow.value = data.data
+    void pollCaptureSession(flowVersion)
+  }
+  catch (e: any) {
+    if (flowVersion !== captureFlowVersion)
+      return
+    captureError.value = e.response?.data?.error || e.message || '启动抓取失败'
+  }
+  finally {
+    captureLoading.value = false
+  }
+}
+
+async function completeCaptureAccount() {
+  if (!captureFlow.value || captureCompleting.value)
+    return
+  captureCompleting.value = true
+  captureError.value = ''
+  try {
+    const { data } = await api.post(`/api/capture/sessions/${captureFlow.value.id}/complete`, {
+      name: captureAccountName.value.trim(),
+    }, { timeout: 35000 })
+    if (!data?.ok)
+      throw new Error(data?.error || (props.editData ? '更新账号失败' : '添加账号失败'))
+    stopCapturePolling()
+    captureFlow.value = null
+    emit('saved')
+    close()
+  }
+  catch (e: any) {
+    captureError.value = e.response?.data?.error || e.message || (props.editData ? '更新账号失败' : '添加账号失败')
+    if (e.response?.data?.code === 'DUPLICATE_CAPTURE_ACCOUNT') {
+      stopCapturePolling()
+      captureFlow.value = null
+    }
+  }
+  finally {
+    captureCompleting.value = false
+  }
+}
+
+async function copyCaptureValue(field: 'host' | 'port') {
+  const host = captureFlow.value?.publicInfo.host || ''
+  const port = captureFlow.value?.publicInfo.mitmPort || 0
+  if (!host || !port)
+    return
+  const value = field === 'host' ? host : String(port)
+  try {
+    let copied = false
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(value)
+        copied = true
+      }
+      catch {}
+    }
+    if (!copied) {
+      const textarea = document.createElement('textarea')
+      textarea.value = value
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      copied = document.execCommand('copy')
+      textarea.remove()
+    }
+    if (!copied)
+      throw new Error('copy failed')
+    captureCopiedField.value = field
+    setTimeout(() => {
+      if (captureCopiedField.value === field)
+        captureCopiedField.value = ''
+    }, 1800)
+  }
+  catch {
+    captureError.value = '复制失败，请手动填写代理地址和端口'
+  }
+}
+
 function close() {
   resetWxLogin()
   resetQqLogin()
+  resetCapture()
   emit('close')
 }
 
@@ -627,7 +860,11 @@ watch(() => props.show, (newVal) => {
     errorMessage.value = ''
     activeLoginTab.value = 'code'
     resetWxLogin()
+    resetCapture()
+    captureAccountName.value = props.editData?.name || ''
+    capturePlatform.value = props.editData?.platform === 'wx' ? 'wx' : 'qq'
     void loadLoginSettings()
+    void loadCaptureConfig()
     if (props.editData) {
       form.name = props.editData.name || ''
       form.code = props.editData.code || ''
@@ -654,6 +891,8 @@ watch(activeLoginTab, (tab) => {
     resetWxLogin()
   if (tab !== 'qq_qr')
     resetQqLogin()
+  if (tab !== 'capture')
+    resetCapture()
 })
 
 watch(() => form.name, (name) => {
@@ -671,6 +910,7 @@ watch(() => form.name, (name) => {
 onBeforeUnmount(() => {
   resetWxLogin()
   resetQqLogin()
+  resetCapture()
 })
 </script>
 
@@ -703,6 +943,9 @@ onBeforeUnmount(() => {
           </NTab>
           <NTab v-if="qqQrLoginEnabled" name="qq_qr">
             QQ扫码登录
+          </NTab>
+          <NTab name="capture">
+            抓包登录
           </NTab>
         </NTabs>
 
@@ -802,6 +1045,159 @@ onBeforeUnmount(() => {
               取消
             </BaseButton>
           </div>
+        </div>
+        <div v-else-if="activeLoginTab === 'capture'" class="space-y-4" role="tabpanel" aria-label="抓包登录">
+          <BaseInput
+            v-model="captureAccountName"
+            label="账号备注（可留空）"
+            placeholder="留空则使用默认账号名"
+            class="farm-input"
+            :disabled="!!captureFlow"
+          />
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium">平台</label>
+            <NRadioGroup v-model:value="capturePlatform" name="capture-platform">
+              <div class="flex gap-5">
+                <NRadio value="qq" :disabled="!!captureFlow">
+                  QQ 小程序
+                </NRadio>
+                <NRadio value="wx" :disabled="!!captureFlow">
+                  微信小程序
+                </NRadio>
+              </div>
+            </NRadioGroup>
+          </div>
+
+          <p v-if="!captureEnabled" class="text-sm text-red-500">
+            抓包登录未启用，请在系统设置中开启后再试
+          </p>
+          <p v-if="captureError" class="text-sm text-red-500">
+            {{ captureError }}
+          </p>
+
+          <div v-if="!captureFlow" class="flex flex-col items-center gap-3 py-4">
+            <p class="text-center text-sm opacity-70">
+              先点“开始抓取”，再按提示装证书、设手机 Wi-Fi 代理、重开农场
+            </p>
+            <BaseButton variant="primary" :loading="captureLoading" :disabled="!captureEnabled" @click="startCaptureSession">
+              开始抓取
+            </BaseButton>
+          </div>
+
+          <template v-else>
+            <div class="rounded-lg px-3 py-3 text-sm" style="background: rgba(16, 185, 129, 0.1)">
+              <div class="text-xs opacity-60">
+                当前步骤
+              </div>
+              <div class="mt-1 break-words font-semibold">
+                {{ captureCurrentStep }}
+              </div>
+              <div class="mt-1 break-words text-xs opacity-70">
+                下一步：{{ captureNextStep }}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 text-sm">
+              <div class="min-w-0 flex items-center justify-between gap-1 rounded-lg border px-3 py-3">
+                <div class="min-w-0">
+                  <div class="text-xs opacity-60">
+                    代理服务器
+                  </div>
+                  <div class="mt-1 break-all font-semibold">
+                    {{ captureFlow.publicInfo.host || '-' }}
+                  </div>
+                </div>
+                <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  :title="captureCopiedField === 'host' ? '已复制' : '复制代理服务器'"
+                  class="flex-none !px-2"
+                  @click="copyCaptureValue('host')"
+                >
+                  {{ captureCopiedField === 'host' ? '已复制' : '复制' }}
+                </BaseButton>
+              </div>
+              <div class="min-w-0 flex items-center justify-between gap-1 rounded-lg border px-3 py-3">
+                <div class="min-w-0">
+                  <div class="text-xs opacity-60">
+                    代理端口
+                  </div>
+                  <div class="mt-1 font-semibold">
+                    {{ captureFlow.publicInfo.mitmPort || '-' }}
+                  </div>
+                </div>
+                <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  :title="captureCopiedField === 'port' ? '已复制' : '复制代理端口'"
+                  class="flex-none !px-2"
+                  @click="copyCaptureValue('port')"
+                >
+                  {{ captureCopiedField === 'port' ? '已复制' : '复制' }}
+                </BaseButton>
+              </div>
+            </div>
+
+            <div v-if="captureFlow.publicInfo.addresses?.length > 1" class="rounded-lg border p-3 text-sm">
+              <div class="mb-2 text-xs opacity-60">
+                全部可用地址（按当前网络环境选择，代理端口相同）
+              </div>
+              <div class="space-y-1.5">
+                <div
+                  v-for="item in captureFlow.publicInfo.addresses"
+                  :key="item.address"
+                  class="flex items-center justify-between gap-2"
+                >
+                  <span class="min-w-0 break-all font-mono text-xs">
+                    {{ item.address }}:{{ captureFlow.publicInfo.mitmPort }}
+                  </span>
+                  <span class="flex-none rounded px-1.5 py-0.5 text-[10px] font-medium">
+                    {{ item.kind === 'tailscale' ? 'Tailscale' : item.kind === 'lan' ? '局域网' : item.kind === 'panel' ? '面板地址' : '其他' }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800">
+              <div class="flex items-center justify-between gap-3">
+                <span>Code</span>
+                <span :class="captureFlow.codeCaptured ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'">
+                  {{ captureFlow.codeCaptured ? '已抓到 Code' : '等待中' }}
+                </span>
+              </div>
+              <div v-if="captureFlow.platform === 'qq'" class="mt-2 flex items-center justify-between gap-3">
+                <span>好友 GID</span>
+                <span>{{ captureFlow.friendCount }} 个</span>
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-3">
+                <span>剩余时间</span>
+                <span>{{ captureFlow.publicInfo.remainingSec }} 秒</span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap justify-end gap-2">
+              <BaseButton
+                variant="secondary"
+                size="sm"
+                :href="captureFlow.publicInfo.certificateUrl"
+              >
+                打开证书
+              </BaseButton>
+              <BaseButton variant="outline" size="sm" @click="cancelCaptureSession">
+                取消抓取
+              </BaseButton>
+              <BaseButton
+                v-if="captureFlow.codeCaptured"
+                variant="primary"
+                size="sm"
+                :loading="captureCompleting"
+                @click="completeCaptureAccount"
+              >
+                {{ editData ? '立即更新' : '完成添加' }}
+              </BaseButton>
+            </div>
+          </template>
         </div>
       </div>
     </NCard>

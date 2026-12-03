@@ -13,6 +13,7 @@ const { createModuleLogger } = require('../../services/logger');
 const { createAdminContext } = require('./context');
 const { mountAuthRoutes } = require('./auth-routes');
 const { mountAccountRoutes } = require('./account-routes');
+const { mountCaptureRoutes } = require('./capture-routes');
 const { mountFarmRoutes } = require('./farm-routes');
 const { mountFriendRoutes } = require('./friend-routes');
 const { mountActivityCenterRoutes } = require('./activity-center-routes');
@@ -143,6 +144,7 @@ function startAdminServer(dataProvider) {
     mountFarmRoutes(app, ctx);
     mountFriendRoutes(app, ctx);
     mountAccountRoutes(app, ctx);
+    mountCaptureRoutes(app, ctx);
     mountActivityCenterRoutes(app, ctx);
     mountCommerceRoutes(app, ctx);
     mountDebugRoutes(app, ctx);
