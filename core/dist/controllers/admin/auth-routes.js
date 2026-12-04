@@ -55,6 +55,10 @@ function mountAuthRoutes(app, ctx) {
     app.use('/api', (req, res, next) => {
         if (req.path === '/login' || req.path === '/game-version')
             return next();
+        // 抓包证书下载用 flowId + 随机 token 鉴权，不用 admin token；
+        // 抓包开关查询只返回开关状态，也不需登录。
+        if (req.path === '/capture/config' || req.path.startsWith('/public/capture-certificate/'))
+            return next();
         return authRequired(req, res, next);
     });
     app.get('/api/ping', (_req, res) => {

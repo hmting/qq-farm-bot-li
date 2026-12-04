@@ -7,6 +7,7 @@ export {};
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const compression = require('compression');
 const express = require('express');
 
 const { CONFIG } = require('../../config/config');
@@ -47,6 +48,7 @@ function startAdminServer(dataProvider: any): void {
 
     const app = express();
     app.set('trust proxy', true);
+    app.use(compression());
     app.use(express.json());
 
     ctx.app = app;
@@ -98,6 +100,9 @@ function startAdminServer(dataProvider: any): void {
                         const base = path.basename(filePath).toLowerCase();
                         if (base === 'index.html' || base === 'version.json') {
                             setNoStoreHeaders(staticRes);
+                        } else if (/-[a-z0-9_-]{6,}\.(js|css|woff2?|ttf|png|jpe?g|gif|svg|webp|ico)$/.test(base)) {
+                            // Vite hashed assets are content-addressed: safe to cache for a year.
+                            staticRes.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
                         }
                     },
                 });
