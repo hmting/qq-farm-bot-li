@@ -365,6 +365,19 @@ function createDataProvider(options) {
                     a.runtimeState = a.running ? 'running' : 'stopped';
                     a.reloginAt = 0;
                 }
+                // 子进程存不存在就是最确凿的事实，账本只是辅助：
+                // 'stopped' 只在「点停止时本来就没进程」那一条路写，之后账号
+                // 经抓包完成、自动重登或开机自启重新拉起时启动路径不写账本，
+                // 旧的 'stopped' 会一直盖住真实状态（列表显示已停止，概览却
+                // 显示在线）；反过来账本是 'running' 但进程已经没了，也不能
+                // 再显示运行中。'stopping' / 'offline' / 'relogin_waiting' /
+                // 'logging_in' 各有自己的含义，不动。
+                if (a.running && a.runtimeState === 'stopped') {
+                    a.runtimeState = 'running';
+                }
+                else if (!a.running && a.runtimeState === 'running') {
+                    a.runtimeState = 'stopped';
+                }
                 if (worker && worker.status && worker.status.status && worker.status.status.name) {
                     a.nick = worker.status.status.name;
                 }
