@@ -68,6 +68,10 @@ export interface AutomationConfig {
   mystery_shop_allow_diamond?: boolean
   mystery_shop_arrival_notify?: boolean
   mystery_shop_purchase_notify?: boolean
+  rare_shop_auto_refresh?: boolean
+  rare_shop_allow_gold?: boolean
+  rare_shop_allow_diamond?: boolean
+  rare_shop_purchase_notify?: boolean
   skip_own_weed_bug?: boolean
   show_manual_fertilizer?: boolean
   solar_calendar_claim_events?: boolean
@@ -153,6 +157,7 @@ export interface OfflineConfig {
     offline: boolean
     mysteryArrival: boolean
     mysteryPurchase: boolean
+    rareShopPurchase: boolean
   }
   channel: string
   endpoint: string
