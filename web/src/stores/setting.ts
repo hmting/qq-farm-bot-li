@@ -6,7 +6,6 @@ type RanchFeedStage = 'any' | 'longest' | 'to_production' | 'near_harvest'
 
 export interface AutomationConfig {
   ranch_harvest?: boolean
-  ranch_produce?: boolean
   ranch_buy?: boolean
   ranch_upgrade?: boolean
   ranch_activate_shed?: boolean
@@ -32,7 +31,6 @@ export interface AutomationConfig {
   ranch_illustrated?: boolean
   ranch_share?: boolean
   ranch_daily_benefit?: boolean
-  ranch_muge?: boolean
   ranch_check_minutes?: number
   ranch_strategy?: string
   ranch_bag_fallback?: string
@@ -72,13 +70,16 @@ export interface AutomationConfig {
   rare_shop_allow_gold?: boolean
   rare_shop_allow_diamond?: boolean
   rare_shop_purchase_notify?: boolean
+  rare_shop_execute_time?: string
+  rare_shop_stagger_minutes?: number
+  rare_shop_only_missing_illustrated?: boolean
   skip_own_weed_bug?: boolean
+  /** 巡田时跳过清理农场里已放置的互动道具（烟花/兔子/大葱），留给农场主手动点燃。 */
+  skip_auto_social_cleanup?: boolean
   show_manual_fertilizer?: boolean
   solar_calendar_claim_events?: boolean
   solar_calendar_claim_seasons?: boolean
   solar_calendar_answer_quiz?: boolean
-  muge_claim_rewards?: boolean
-  muge_finish_survey?: boolean
   yishu_claim_seed?: boolean
   yishu_share?: boolean
   yishu_auto_sell?: boolean
@@ -89,6 +90,11 @@ export interface AutomationConfig {
   yishu_sell_min_count?: number
   /** 到点之后才开始卖薯（"HH:MM"，空串 = 不限）。 */
   yishu_sell_after_time?: string
+  close_friend_auto_enabled?: boolean
+  close_friend_auto_interval_minutes?: number
+  close_friend_auto_gids?: string[]
+  close_friend_auto_place_item?: boolean
+  close_friend_auto_claim_reward?: boolean
 }
 
 export interface IntervalsConfig {

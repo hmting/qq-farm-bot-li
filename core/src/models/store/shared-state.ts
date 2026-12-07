@@ -85,18 +85,22 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         rare_shop_allow_gold: true,
         rare_shop_allow_diamond: false,
         rare_shop_purchase_notify: false,
+        rare_shop_execute_time: '',
+        rare_shop_stagger_minutes: 0,
+        rare_shop_only_missing_illustrated: false,
         sell: true,
         fertilizer: 'none',
         fertilizer_multi_season: true,
         fertilizer_land_types: [...DEFAULT_FERTILIZER_LAND_TYPES],
         fertilizer_smart_seconds: 300,
         skip_own_weed_bug: true,
+        // 默认跟随一键务农清理别人放置的道具（点燃烟花还能拿经验）；
+        // 想留着自己点掉或录屏时再打开这个跳过开关。
+        skip_auto_social_cleanup: false,
         show_manual_fertilizer: true,
         solar_calendar_claim_events: true,
         solar_calendar_claim_seasons: true,
         solar_calendar_answer_quiz: true,
-        muge_claim_rewards: true,
-        muge_finish_survey: true,
         // 默认只做「领种子 + 分享」这两件零风险的事；自动卖薯要动别人的铺子额度，
         // 默认也开，但好友都收满时默认兜底卖给自己，避免一批蜜薯烂在背包里。
         yishu_claim_seed: true,
@@ -110,6 +114,12 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         yishu_sell_min_count: 1,
         // 默认 14:00 开始卖：这个点好友大多已分享、暴击加成齐全，报价更高；空串 = 不限时段（用户可显式选）。
         yishu_sell_after_time: '14:00',
+        // 密友自动化默认关闭；开启后也只对用户显式选定的密友放道具。
+        close_friend_auto_enabled: false,
+        close_friend_auto_interval_minutes: 30,
+        close_friend_auto_gids: [],
+        close_friend_auto_place_item: true,
+        close_friend_auto_claim_reward: true,
     },
     plantingStrategy: 'max_exp',
     preferredSeedId: 0,
@@ -384,10 +394,11 @@ function normalizeFertilizerMode(value: unknown, fallback: FertilizerMode): Fert
 }
 
 /**
- * 卖薯开始时间 "HH:MM"。空串 / 非法值一律当「不限时段」，避免把界面输错的东西
- * 变成「永远不卖」——闸门只推迟卖薯，绝不该让它彻底停下。
+ * 自动化里的时间项 "HH:MM"（卖薯开始时间、稀有商店执行时段）。
+ * 空串 / 非法值一律当「不限时段」，避免把界面输错的东西变成「永远不做」；
+ * 历史存档中被 `!!value` 折成 false 的值也必须还原成空串，否则下拉框会显示 "false"。
  */
-function normalizeSellAfterTime(value: unknown): string {
+function normalizeAutomationTime(value: unknown): string {
     const raw = String(value ?? '').trim();
     if (!raw) return '';
     const match = /^(\d{1,2})\s*[:：]\s*(\d{1,2})$/.exec(raw);
@@ -430,8 +441,21 @@ function normalizeAutomationValue(key: string, value: unknown, current: any): an
         return Math.max(1, Math.min(10000, Number.parseInt(String(value), 10) || 1));
     }
     // "HH:MM" 是字符串项，不夹取就会被折成 true，卖薯闸门直接失效。
-    if (key === 'yishu_sell_after_time') {
-        return normalizeSellAfterTime(value);
+    if (key === 'yishu_sell_after_time' || key === 'rare_shop_execute_time') {
+        return normalizeAutomationTime(value);
+    }
+    // 稀有商店错峰是数字项，0 不能折成 false；false 读回来会在输入框里显示异常。
+    if (key === 'rare_shop_stagger_minutes') {
+        return Math.max(0, Math.min(59, Math.floor(Number(value) || 0)));
+    }
+    // 密友自动化的间隔与多选 GID 同理：不显式归一会被下面的 `!!value` 折成 true。
+    if (key === 'close_friend_auto_interval_minutes') {
+        return Math.max(5, Math.min(1440, Number.parseInt(String(value), 10) || 30));
+    }
+    if (key === 'close_friend_auto_gids') {
+        return Array.isArray(value)
+            ? [...new Set(value.map(gid => String(gid).trim()).filter(gid => /^[1-9]\d*$/.test(gid)))]
+            : [];
     }
     return !!value;
 }

@@ -62,6 +62,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'achievepb.proto'),
         getResourcePath('proto', 'giftcode.proto'),
         getResourcePath('proto', 'iaapb.proto'),
+        getResourcePath('proto', 'closefriendpb.proto'),
     ], { keepCase: true });
 
     // 网关
@@ -110,6 +111,7 @@ async function loadProto(): Promise<void> {
     // 农场
     types.AllLandsRequest = root.lookupType('gamepb.plantpb.AllLandsRequest');
     types.AllLandsReply = root.lookupType('gamepb.plantpb.AllLandsReply');
+    types.FarmSocialEvent = root.lookupType('gamepb.plantpb.FarmSocialEvent');
     types.HarvestRequest = root.lookupType('gamepb.plantpb.HarvestRequest');
     types.HarvestReply = root.lookupType('gamepb.plantpb.HarvestReply');
     types.WaterLandRequest = root.lookupType('gamepb.plantpb.WaterLandRequest');
@@ -168,6 +170,39 @@ async function loadProto(): Promise<void> {
     }
     for (const name of ['RequestAdRequest', 'RequestAdReply', 'ReportAdRequest', 'ReportAdReply']) {
         types[name] = root.lookupType(`gamepb.iaapb.${name}`);
+    }
+    for (const name of [
+        'CheckIntimacyWeeklyLimitRequest',
+        'CheckIntimacyWeeklyLimitReply',
+        'GetCloseFriendsRequest',
+        'GetCloseFriendsReply',
+        'GetCloseFriendApplicationsRequest',
+        'GetCloseFriendApplicationsReply',
+        'GetCloseFriendCandidatesRequest',
+        'GetCloseFriendCandidatesReply',
+        'GetCloseFriendInteractionsRequest',
+        'GetCloseFriendInteractionsReply',
+        'CloseFriendIntimacyChangeNotify',
+        'ApplyCloseFriendRequest',
+        'ApplyCloseFriendReply',
+        'AcceptCloseFriendRequest',
+        'AcceptCloseFriendReply',
+        'RejectCloseFriendRequest',
+        'RejectCloseFriendReply',
+        'DissolveCloseFriendRequest',
+        'DissolveCloseFriendReply',
+        'ClaimCloseFriendRewardRequest',
+        'ClaimCloseFriendRewardReply',
+        'SetCloseFriendRemarkRequest',
+        'SetCloseFriendRemarkReply',
+        'MarkCloseFriendApplicationsViewedRequest',
+        'MarkCloseFriendApplicationsViewedReply',
+        'MarkCloseFriendCandidatesViewedRequest',
+        'MarkCloseFriendCandidatesViewedReply',
+        'MarkCloseFriendInteractionsViewedRequest',
+        'MarkCloseFriendInteractionsViewedReply',
+    ]) {
+        types[name] = root.lookupType(`gamepb.closefriendpb.${name}`);
     }
     types.GetMonthCardInfosRequest = root.lookupType('gamepb.mallpb.GetMonthCardInfosRequest');
     types.GetMonthCardInfosReply = root.lookupType('gamepb.mallpb.GetMonthCardInfosReply');

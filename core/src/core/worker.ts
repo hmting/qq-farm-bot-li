@@ -24,8 +24,8 @@ const { checkDailyShareStatus, getShareDailyState } = require('../services/share
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { createSolarCalendarAutomation, isSolarCalendarAutomationEnabled, SOLAR_CALENDAR_CHECK_INTERVAL_MS } = require('../services/solar-calendar-auto');
 const { isRareShopAutomationEnabled } = require('../services/rare-shop-auto');
-const { startMugeTimer } = require('../services/muge-auto');
 const { startYishuTimer } = require('../services/yishuhuanfu-auto');
+const { startCloseFriendTimer } = require('../services/close-friend-auto');
 const { resetSessionGains, recordOperation, initStatsWithPersistence, saveStats } = require('../services/stats');
 const { initStatusBar, setStatusPlatform, statusData } = require('../services/status');
 const { setRecordGoldExpHook } = require('../services/status');
@@ -643,8 +643,8 @@ function startBusinessLoops(): void {
     startMysteryShopTimer();
     startRareShopTimer();
     startSolarCalendarTimer();
-    startMugeTimer(workerScheduler, () => loginReady);
     startYishuTimer(workerScheduler, () => loginReady);
+    startCloseFriendTimer(workerScheduler, () => loginReady);
 }
 
 function runMysteryShopTick(): Promise<void> {
@@ -794,8 +794,8 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
                 });
             }
             startSolarCalendarTimer();
-            startMugeTimer(workerScheduler, () => loginReady);
             startYishuTimer(workerScheduler, () => loginReady);
+            startCloseFriendTimer(workerScheduler, () => loginReady);
         }
     }
 
@@ -1194,6 +1194,12 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'useSelfInteractionItemBatch':
                     result = await require('../services/friend-interaction-items').useSelfInteractionItemBatch(args[0], args[1], args[2] === true);
                     break;
+                case 'useSelfFarmPlacementItem':
+                    result = await require('../services/friend-interaction-items').useSelfFarmPlacementItem(args[0], args[1] === true, args[2] || {});
+                    break;
+                case 'cleanOwnFarmPlacementItems':
+                    result = await require('../services/friend-interaction-items').cleanOwnFarmPlacementItems(args[0]);
+                    break;
                 case 'doFriendOp':
                     result = await doFriendOperation(args[0], args[1], args[2] === true);
                     break;
@@ -1508,6 +1514,33 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'purchaseRareShop':
                     result = await require('../services/commerce').purchaseRareShop(args[0], args[1], args[2]);
+                    break;
+                case 'getCloseFriendOverview':
+                    result = await require('../services/close-friend').getCloseFriendOverview({ force: args[0] === true });
+                    break;
+                case 'applyCloseFriend':
+                    result = await require('../services/close-friend').applyCloseFriend(args[0], args[1]);
+                    break;
+                case 'acceptCloseFriend':
+                    result = await require('../services/close-friend').acceptCloseFriend(args[0]);
+                    break;
+                case 'rejectCloseFriend':
+                    result = await require('../services/close-friend').rejectCloseFriend(args[0]);
+                    break;
+                case 'dissolveCloseFriend':
+                    result = await require('../services/close-friend').dissolveCloseFriend(args[0]);
+                    break;
+                case 'setCloseFriendRemark':
+                    result = await require('../services/close-friend').setCloseFriendRemark(args[0], args[1]);
+                    break;
+                case 'claimCloseFriendReward':
+                    result = await require('../services/close-friend').claimCloseFriendReward(args[0], args[1]);
+                    break;
+                case 'markCloseFriendInteractionsViewed':
+                    result = await require('../services/close-friend').markInteractionsViewed(args[0]);
+                    break;
+                case 'markCloseFriendApplicationsViewed':
+                    result = await require('../services/close-friend').markApplicationsViewed(args[0]);
                     break;
                 case 'getMysteryShop':
                     result = await require('../services/commerce').getMysteryShop();

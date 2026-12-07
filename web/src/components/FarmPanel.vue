@@ -3,6 +3,7 @@ import type { FertilizerType } from '@/stores/farm'
 import type { FriendInteractionItemDto, FriendInteractionResultDto } from '@/stores/friend'
 import { useIntervalFn, useResizeObserver } from '@vueuse/core'
 import { NButton } from 'naive-ui/es/button'
+import { NCheckbox } from 'naive-ui/es/checkbox'
 import { NPopover } from 'naive-ui/es/popover'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -322,7 +323,15 @@ watch([lands, batchAction, selectedInteractionItem, selectionBusy, showManualFer
 }, { deep: true })
 
 async function applySelection() {
-  if (selectionBusy.value || !currentAccountConnected.value || !activeTargets.value.length)
+  if (selectionBusy.value || !currentAccountConnected.value)
+    return
+  // 农场级放置道具（烟花桶 / 小兔子 / 发疯大葱）只指定农场，不需要选地块，
+  // 抓包里这类 UseRequest 只有 item + target.host_gid。
+  if (batchAction.value === 'item' && selectedInteractionItem.value?.targetKind === 'farm') {
+    requestPlacementItem()
+    return
+  }
+  if (!activeTargets.value.length)
     return
   if (batchAction.value === 'normal' || batchAction.value === 'organic')
     await fertilizeSelected(batchAction.value)
@@ -330,6 +339,62 @@ async function applySelection() {
     await farmSelected()
   else
     requestUseInteractionItem()
+}
+
+// ---- 农场级道具放置（无需选地） ----
+const placementConfirmVisible = ref(false)
+const placementConfirmMessage = ref('')
+// 服务端对「同类互动道具同时存在数量」有上限（抓包 code=1033011），默认先清掉场上已有的再放。
+const placementCleanExisting = ref(true)
+
+function requestPlacementItem() {
+  const item = selectedInteractionItem.value
+  if (!currentAccountId.value || !item)
+    return
+  const saleConditionWarning = item.saleConditionSatisfiedCount > 0
+    ? `该道具库存中有 ${item.saleConditionSatisfiedCount} 个可能已过活动或有效期。`
+    : ''
+  const existingCount = cleanableFarmSocialEvents.value.length
+  const existingWarning = existingCount > 0
+    ? `当前农场已有 ${existingCount} 个互动道具（${cleanableFarmSocialEventNames.value}），同类道具同时存在的数量有上限，直接放置会被服务端拒绝。`
+    : ''
+  placementCleanExisting.value = existingCount > 0
+  placementConfirmMessage.value = `${saleConditionWarning}${existingWarning}将在自己农场放置 1 个“${item.name}”。放置后需要点燃或清理才会消失；是否继续？`
+  placementConfirmVisible.value = true
+}
+
+async function executePlacePlacementItem() {
+  const accountId = currentAccountId.value
+  const item = selectedInteractionItem.value
+  placementConfirmVisible.value = false
+  if (!accountId || !item)
+    return
+  const result = await farmStore.useFarmPlacementItem(accountId, item.itemId, {
+    cleanExisting: placementCleanExisting.value,
+  })
+  if (!result) {
+    toast.error(interactionUseError.value || `${item.name}放置失败`)
+    return
+  }
+  // 服务端业务拒绝时 HTTP 仍是 200，必须看 successCount，否则会把失败提示当成成功。
+  if (Number(result.successCount) <= 0) {
+    toast.error(result.message || `${item.name}放置失败`)
+    return
+  }
+  toast.success(result.message || `已在自己农场放置 ${item.name}`)
+}
+
+/** 手动点燃/清理自己农场里已放置的互动道具（烟花桶、兔子等），腾出同时存在名额。 */
+async function cleanFarmSocialItems() {
+  const accountId = currentAccountId.value
+  if (!accountId || interactionUsePending.value)
+    return
+  const result = await farmStore.cleanOwnFarmPlacementItems(accountId)
+  if (!result) {
+    toast.error(interactionUseError.value || '清理互动道具失败')
+    return
+  }
+  toast.success(result.message || '已清理自己农场的互动道具')
 }
 
 function selectedInteractionIds() {
@@ -650,6 +715,11 @@ onUnmounted(() => {
                     {{ op.label }}
                   </NButton>
                 </div>
+                <div class="border-t border-gray-100 pt-3 dark:border-gray-700">
+                  <NButton size="small" block :loading="interactionUsePending" :disabled="!currentAccountRunning" @click="cleanFarmSocialItems">
+                    清理互动道具{{ cleanableFarmSocialEvents.length ? `（${cleanableFarmSocialEvents.length}）` : '' }}
+                  </NButton>
+                </div>
               </div>
             </NPopover>
           </div>
@@ -784,6 +854,9 @@ onUnmounted(() => {
               <p v-else-if="selectedInteractionItem?.description">
                 {{ selectedInteractionItem.description }}
               </p>
+              <p v-if="selectedInteractionItem?.targetKind === 'farm'" class="farm-item-hint">
+                该道具直接放置在农场，不需要选地块，点击下方操作按钮即可放置 1 个。
+              </p>
               <p v-if="selectedInteractionItem && selectedInteractionItem.saleConditionSatisfiedCount > 0" class="farm-item-error">
                 部分道具可能已过活动或有效期，使用时可能失败。
               </p>
@@ -797,11 +870,24 @@ onUnmounted(() => {
           </div>
 
           <div class="personal-panel__scroll custom-scrollbar" role="region" aria-label="土地列表" tabindex="0">
-            <div v-if="cleanableFarmSocialEvents.length > 0" class="mb-4 flex flex-wrap items-center justify-between gap-2 border border-emerald-200 rounded-xl bg-emerald-50/85 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100">
+            <div
+              class="mb-4 flex flex-wrap items-center justify-between gap-2 border rounded-xl px-3 py-2 text-sm"
+              :class="cleanableFarmSocialEvents.length > 0
+                ? 'border-emerald-200 bg-emerald-50/85 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100'
+                : 'border-gray-200 bg-gray-50/70 text-gray-600 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300'"
+            >
               <span class="flex items-center gap-2">
-                <span class="i-carbon-pedestrian-child" />
-                好友放置了 {{ cleanableFarmSocialEventNames }}，可一键务农，或选择土地后务农清理。
+                <span :class="cleanableFarmSocialEvents.length > 0 ? 'i-carbon-pedestrian-child' : 'i-carbon-information'" />
+                <template v-if="cleanableFarmSocialEvents.length > 0">
+                  农场里有 {{ cleanableFarmSocialEventNames }}，点燃或清理后才会消失；同类道具同时在场的数量有上限。
+                </template>
+                <template v-else>
+                  农场里暂未检测到已放置的互动道具（烟花 / 小兔子 / 大葱等），清理后才会腾出名额继续放置。
+                </template>
               </span>
+              <NButton size="tiny" secondary :loading="interactionUsePending" :disabled="!currentAccountConnected" @click="cleanFarmSocialItems">
+                {{ cleanableFarmSocialEvents.length > 0 ? '立即清理' : '检查并清理' }}
+              </NButton>
             </div>
             <div ref="gridEl" class="farm-grid" :class="{ 'is-selecting': selecting }" :style="{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }">
               <LandCard
@@ -854,6 +940,21 @@ onUnmounted(() => {
       @confirm="executeUseInteractionItem"
       @cancel="interactionConfirmVisible = false"
     />
+
+    <ConfirmModal
+      :show="placementConfirmVisible"
+      title="确认放置道具"
+      :message="placementConfirmMessage"
+      :loading="interactionUsePending"
+      confirm-text="放置"
+      @confirm="executePlacePlacementItem"
+      @cancel="placementConfirmVisible = false"
+    >
+      <label class="placement-clean-option">
+        <NCheckbox v-model:checked="placementCleanExisting" :disabled="interactionUsePending" />
+        <span>放置前先点燃/清理农场里已放置的互动道具</span>
+      </label>
+    </ConfirmModal>
   </div>
 </template>
 
@@ -941,6 +1042,12 @@ onUnmounted(() => {
 
 .farm-item-error {
   color: var(--ui-warning);
+}
+
+.farm-item-hint {
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .farm-item-error button {
@@ -1174,5 +1281,16 @@ onUnmounted(() => {
   .farm-actions :deep(.n-button) {
     width: auto;
   }
+}
+
+.placement-clean-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--n-text-color-3);
+  cursor: pointer;
 }
 </style>

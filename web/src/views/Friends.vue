@@ -13,6 +13,7 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { getApiErrorMessage } from '@/api'
 import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
+import CloseFriendPanel from '@/components/CloseFriendPanel.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import LandCard from '@/components/LandCard.vue'
 import PageTabs from '@/components/PageTabs.vue'
@@ -142,6 +143,7 @@ const TABS = [
   { key: 'friends', label: '好友列表', icon: 'i-carbon-user-multiple' },
   { key: 'blacklist', label: '好友黑名单', icon: 'i-carbon-rule-cancelled' },
   { key: 'visitors', label: '最近访客', icon: 'i-carbon-recently-viewed' },
+  { key: 'closefriends', label: '密友', icon: 'i-carbon-friendship' },
 ] as const
 
 type TabKey = typeof TABS[number]['key']
@@ -483,6 +485,9 @@ function requestUseFarmInteractionItem(friend: any) {
     const result = await friendStore.useFarmInteractionItem(accountId, key, item.itemId)
     if (!result)
       throw new Error(interactionUseError.value || `${item.name}使用失败`)
+    // 服务端业务拒绝（例如好友农场同类道具已达同时在场上限）仍是 HTTP 200，必须看 successCount。
+    if (Number(result.successCount) <= 0)
+      throw new Error(result.message || `${item.name}使用失败`)
     toast.success(result.message || `已在${name}的农场使用${item.name}`)
     return result
   })
@@ -922,11 +927,12 @@ async function handleBatchAddKnownFriendGids() {
       </NTab>
     </PageTabs>
 
-    <div class="page-toolbar panel-sticky panel-sticky--page">
+    <!-- 密友页签自带概览条与刷新按钮，这里不再渲染空操作栏，否则页签和内容之间会留出整行空白。 -->
+    <div v-if="activeTab !== 'closefriends'" class="page-toolbar panel-sticky panel-sticky--page">
       <span class="text-sm text-gray-500">
         <template v-if="activeTab === 'friends'">共 {{ filteredFriends.length }}/{{ friends.length }} 名好友</template>
         <template v-else-if="activeTab === 'blacklist'">共 {{ blacklist.length }} 人</template>
-        <template v-else>共 {{ filteredInteractRecords.length }}/{{ interactRecords.length }} 条记录</template>
+        <template v-else-if="activeTab === 'visitors'">共 {{ filteredInteractRecords.length }}/{{ interactRecords.length }} 条记录</template>
       </span>
       <div v-if="activeTab === 'friends'" class="page-toolbar__actions friends-toolbar">
         <BaseInput
@@ -1399,6 +1405,10 @@ async function handleBatchAddKnownFriendGids() {
             仅展示最近 {{ visibleInteractRecords.length }} 条
           </div>
         </div>
+      </div>
+
+      <div v-else-if="activeTab === 'closefriends'" class="space-y-4">
+        <CloseFriendPanel />
       </div>
     </template>
 
