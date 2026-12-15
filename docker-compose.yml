@@ -12,6 +12,7 @@ services:
     restart: unless-stopped
     ports:
       - "3007:3007"
+      - "18000:18000"
     depends_on:
       session-host:
         condition: service_healthy
@@ -28,11 +29,12 @@ services:
       - FARM_RUNTIME_DIR=/app/runtime
       - FARM_SESSION_SOCKET=/app/runtime/session-host.sock
       - CAPTURE_ADVERTISE_IPS=${CAPTURE_ADVERTISE_IPS:-auto}
+      - CAPTURE_PORTS=18000-18000
       - NAPCAT_LOGIN_ENABLED=${NAPCAT_LOGIN_ENABLED:-false}
       - NAPCAT_WEBUI_URL=http://napcat:6099/api
       - NAPCAT_OPENAUTH_URL=http://napcat:6099/plugin/qq-miniapp-openauth/api
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3007/api/game-version"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3007/api/game-version"]
       interval: 30s
       timeout: 10s
       retries: 3

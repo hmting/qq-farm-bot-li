@@ -605,6 +605,27 @@ function createDataProvider(options: DataProviderOptions) {
                     a.runtimeState = a.running ? 'running' : 'stopped';
                     a.reloginAt = 0;
                 }
+                // 子进程存不存在、连没连上，就是最确凿的事实，账本只是辅助：
+                // 账本只在掉线 / 停止 / 等重登时写，重连成功后没人把它改回运行中
+                // （wx-keepalive 里那句「成功路径由 startWorker 写成登录中」实际
+                // 并没有实现），旧的 'stopped' / 'offline' 会一直盖住真实状态，
+                // 导致列表显示已停止 / 已掉线、概览却显示在线。按概览同一口径
+                // （running && connected）纠正：连上了就是运行中；'stopping' /
+                // 'offline'（没连上时）/ 'relogin_waiting' 各有自己的含义，不动。
+                const connected = !!(
+                    worker && worker.status && worker.status.connection
+                    && worker.status.connection.connected === true
+                );
+                if (connected) {
+                    a.runtimeState = 'running';
+                    a.reloginAt = 0;
+                }
+                else if (a.running && a.runtimeState === 'stopped') {
+                    a.runtimeState = 'running';
+                }
+                else if (!a.running && a.runtimeState === 'running') {
+                    a.runtimeState = 'stopped';
+                }
                 if (worker && worker.status && worker.status.status && worker.status.status.name) {
                     a.nick = worker.status.status.name;
                 }
